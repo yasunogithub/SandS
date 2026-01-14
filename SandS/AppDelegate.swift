@@ -1,7 +1,5 @@
 import Cocoa
 
-var statusItem = NSStatusBar.system.statusItem(withLength: CGFloat(NSStatusItem.variableLength))
-
 func interceptCGEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     if let r = refcon {
         let hook = Unmanaged<Interceptor>.fromOpaque(r).takeUnretainedValue()
@@ -10,11 +8,10 @@ func interceptCGEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
     return Unmanaged.passUnretained(event)
 }
 
-@NSApplicationMain
+@main
 class AppDelegate: NSObject, NSApplicationDelegate {
-    
-    var windowController : NSWindowController?
 
+    private lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var interceptor: Interceptor!
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
@@ -22,7 +19,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         if let button = statusItem.button {
             button.image = createStatusBarIcon()
-            button.image?.isTemplate = true
         }
         statusItem.menu = menu
         menu.addItem(withTitle: "Quit", action: #selector(AppDelegate.quit(_:)), keyEquivalent: "")
@@ -42,7 +38,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             repeats: true
         )
     }
-    
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { return false }
 
     @objc func checkAXIsProcessTrusted(_ timer: Timer) {
@@ -79,23 +75,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func createStatusBarIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size)
-        image.lockFocus()
-
-        let font = NSFont.boldSystemFont(ofSize: 14)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.black
-        ]
-        let str = "S"
-        let strSize = str.size(withAttributes: attributes)
-        let point = NSPoint(
-            x: (size.width - strSize.width) / 2,
-            y: (size.height - strSize.height) / 2
-        )
-        str.draw(at: point, withAttributes: attributes)
-
-        image.unlockFocus()
+        let image = NSImage(size: size, flipped: false) { rect in
+            let font = NSFont.boldSystemFont(ofSize: 14)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.black
+            ]
+            let str = "S"
+            let strSize = str.size(withAttributes: attributes)
+            let point = NSPoint(
+                x: (size.width - strSize.width) / 2,
+                y: (size.height - strSize.height) / 2
+            )
+            str.draw(at: point, withAttributes: attributes)
+            return true
+        }
+        image.isTemplate = true
         return image
     }
 }
