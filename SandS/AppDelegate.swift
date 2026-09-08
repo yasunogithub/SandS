@@ -1,4 +1,38 @@
 import Cocoa
+import IOKit
+
+enum SecureInputState {
+    case normal
+    case leaked
+}
+
+// While Secure Event Input is held, keyboard events stop reaching event taps.
+// A holder that died without releasing (leak) keeps it stuck until the screen
+// is locked and unlocked, so the app icon flags that state.
+enum SecureInputMonitor {
+    static func currentState() -> SecureInputState {
+        for pid in secureInputHolderPIDs() where !isProcessAlive(pid) {
+            return .leaked
+        }
+        return .normal
+    }
+
+    private static func secureInputHolderPIDs() -> [Int] {
+        let root = IORegistryGetRootEntry(kIOMasterPortDefault)
+        guard root != 0 else { return [] }
+        defer { IOObjectRelease(root) }
+        let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        guard let sessions = IORegistryEntrySearchCFProperty(
+            root, kIOServicePlane, "IOConsoleUsers" as CFString, kCFAllocatorDefault, options
+        ) as? [[String: Any]] else { return [] }
+        return sessions.compactMap { $0["kCGSSessionSecureInputPID"] as? Int }.filter { $0 > 0 }
+    }
+
+    private static func isProcessAlive(_ pid: Int) -> Bool {
+        if kill(pid_t(pid), 0) == 0 { return true }
+        return errno == EPERM
+    }
+}
 
 func interceptCGEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     if let r = refcon {
@@ -13,15 +47,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var interceptor: Interceptor!
+    private var secureInputTimer: Timer?
+    private var lastSecureInputState: SecureInputState?
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         // MENU
         let menu = NSMenu()
         if let button = statusItem.button {
-            button.image = createStatusBarIcon()
+            button.image = createStatusBarIcon(color: .black, template: true)
         }
         statusItem.menu = menu
         menu.addItem(withTitle: "Quit", action: #selector(AppDelegate.quit(_:)), keyEquivalent: "")
+
+        // STATUS ICON reflects leaked Secure Input
+        secureInputTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.updateStatusBarIcon()
+        }
+        updateStatusBarIcon()
 
         // INTERCEPTER for SandS
         self.interceptor = Interceptor()
@@ -73,13 +115,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(self)
     }
 
-    private func createStatusBarIcon() -> NSImage {
+    private func updateStatusBarIcon() {
+        let state = SecureInputMonitor.currentState()
+        if state == lastSecureInputState { return }
+        lastSecureInputState = state
+        switch state {
+        case .normal:
+            statusItem.button?.image = createStatusBarIcon(color: .black, template: true)
+            statusItem.button?.toolTip = "SandS"
+        case .leaked:
+            statusItem.button?.image = createStatusBarIcon(color: .systemRed, template: false)
+            statusItem.button?.toolTip = "SandS stopped: Secure Input leaked. Lock the screen once to recover."
+        }
+    }
+
+    private func createStatusBarIcon(color: NSColor, template: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { rect in
             let font = NSFont.boldSystemFont(ofSize: 14)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.black
+                .foregroundColor: color
             ]
             let str = "S"
             let strSize = str.size(withAttributes: attributes)
@@ -90,7 +146,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             str.draw(at: point, withAttributes: attributes)
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = template
         return image
     }
 }
